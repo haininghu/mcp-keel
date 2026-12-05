@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.4
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
