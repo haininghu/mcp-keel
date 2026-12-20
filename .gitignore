@@ -2,23 +2,52 @@
 opencode.json
 opencode.jsonc
 
-# Build artifacts
-/bin/
-/dist/
+# Binaries
 /mcp-keel
+/mcp-keel.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
 
-# Test / coverage output
+# Test binaries and coverage
+*.test
 *.out
+coverage.*
 coverage.html
 
-# Local runtime configuration and secrets
-configs/config.yaml
-configs/*.local.yaml
-.env
-.env.*
+# Go workspace / vendor
+go.work
+go.work.sum
+/vendor/
 
-# Editor / OS noise
+# Local build artifacts
+/bin/
+/dist/
+
+# IDE
 .idea/
 .vscode/
+*.iml
 *.swp
+*.swo
+*~
+
+# OS
 .DS_Store
+Thumbs.db
+
+# Local data and secrets
+configs/config.yaml
+configs/*.local.yaml
+*.local
+*.env
+.env
+.env.*
+*.token
+*.bak
+
+# Runtime artifacts from ad-hoc checks
+*.csv
+/backups/
