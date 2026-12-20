@@ -2,6 +2,7 @@ package kube
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -98,10 +99,8 @@ func resolveCanonical(st *discoveryState, raw string) (policy.Resource, error) {
 	if len(tokens) > 3 {
 		return policy.Resource{}, fmt.Errorf("%w: %q: too many path segments", ErrInvalidResource, raw)
 	}
-	for _, token := range tokens {
-		if token == "" {
-			return policy.Resource{}, fmt.Errorf("%w: %q: empty path segment", ErrInvalidResource, raw)
-		}
+	if slices.Contains(tokens, "") {
+		return policy.Resource{}, fmt.Errorf("%w: %q: empty path segment", ErrInvalidResource, raw)
 	}
 	switch len(tokens) {
 	case 1:
@@ -130,10 +129,8 @@ func resolveCanonicalAll(st *discoveryState, raw string) ([]policy.Resource, err
 	if len(tokens) > 3 {
 		return nil, fmt.Errorf("%w: %q: too many path segments", ErrInvalidResource, raw)
 	}
-	for _, token := range tokens {
-		if token == "" {
-			return nil, fmt.Errorf("%w: %q: empty path segment", ErrInvalidResource, raw)
-		}
+	if slices.Contains(tokens, "") {
+		return nil, fmt.Errorf("%w: %q: empty path segment", ErrInvalidResource, raw)
 	}
 
 	var matches []policy.Resource

@@ -90,7 +90,7 @@ func newPrometheusHTTPClient(cfg *rest.Config) (*http.Client, error) {
 	}
 	return &http.Client{
 		Transport: transport,
-		Timeout:   time.Duration(cfg.Timeout),
+		Timeout:   cfg.Timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

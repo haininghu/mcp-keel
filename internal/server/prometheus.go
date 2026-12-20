@@ -112,7 +112,7 @@ func (s *Server) handlePrometheusQueryRange(ctx context.Context, _ *mcp.CallTool
 	if span > time.Duration(s.cfg.Server.MaxPrometheusQueryRange) {
 		return nil, nil, fmt.Errorf("range exceeds the %s limit", s.cfg.Server.MaxPrometheusQueryRange)
 	}
-	points := int64(span/time.Duration(step)) + 1
+	points := int64(span/step) + 1
 	if points > int64(s.cfg.Server.MaxPrometheusQueryPoints) {
 		return nil, nil, fmt.Errorf("query exceeds the %d point limit (step is too fine for this range)",
 			s.cfg.Server.MaxPrometheusQueryPoints)
@@ -357,8 +357,7 @@ func (s *Server) mapPrometheusError(err error) error {
 }
 
 func errPrometheusError(err error) (*kube.PrometheusError, bool) {
-	var perr *kube.PrometheusError
-	if errors.As(err, &perr) {
+	if perr, ok := errors.AsType[*kube.PrometheusError](err); ok {
 		return perr, true
 	}
 	return nil, false

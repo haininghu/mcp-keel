@@ -211,10 +211,8 @@ func validateLabelFilter(filter LabelFilter) error {
 			return fmt.Errorf("label %q is both required and excluded", entry)
 		}
 	}
-	for _, entry := range filter.Exclude {
-		if entry == "" {
-			return fmt.Errorf("empty labels.exclude entry")
-		}
+	if slices.Contains(filter.Exclude, "") {
+		return fmt.Errorf("empty labels.exclude entry")
 	}
 	return nil
 }

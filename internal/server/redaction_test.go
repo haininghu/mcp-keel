@@ -13,11 +13,6 @@ import (
 	"github.com/haininghu/mcp-keel/internal/policy"
 )
 
-// strPtr returns a pointer to s for marker overrides.
-func strPtr(s string) *string {
-	return &s
-}
-
 // labeledPod builds a pod fixture with the given labels.
 func labeledPod(name, namespace string, labels map[string]string) *unstructured.Unstructured {
 	return pod(name, namespace, labels)
@@ -38,7 +33,7 @@ func TestGetAppliesFieldAndReplaceRedactions(t *testing.T) {
 	cfg.Providers[0].Redactions = []config.RedactionConfig{{
 		Resources: []string{"pods"},
 		Fields:    []config.FieldRedaction{{Path: "spec.containers", Action: "remove"}},
-		Replace:   []config.ReplaceRedaction{{Text: "web", Marker: strPtr("***")}},
+		Replace:   []config.ReplaceRedaction{{Text: "web", Marker: new("***")}},
 	}}
 	cluster := baseCluster()
 	cluster.getObj = logPod("web-1", "ns", "web")
@@ -159,7 +154,7 @@ func TestListDropsItemOnRedactionCapBreach(t *testing.T) {
 // redaction engine's depth cap.
 func nestedObject(depth int) map[string]any {
 	value := map[string]any{"leaf": "x"}
-	for i := 0; i < depth; i++ {
+	for range depth {
 		value = map[string]any{"nested": value}
 	}
 	return value
@@ -170,11 +165,11 @@ func TestRedactionUnresolvableResourceIsSkipped(t *testing.T) {
 	cfg.Providers[0].Redactions = []config.RedactionConfig{
 		{
 			Resources: []string{"widgets"},
-			Replace:   []config.ReplaceRedaction{{Text: "web", Marker: strPtr("GONE")}},
+			Replace:   []config.ReplaceRedaction{{Text: "web", Marker: new("GONE")}},
 		},
 		{
 			Resources: []string{"widgets", "pods"},
-			Replace:   []config.ReplaceRedaction{{Text: "db", Marker: strPtr("###")}},
+			Replace:   []config.ReplaceRedaction{{Text: "db", Marker: new("###")}},
 		},
 	}
 	cluster := baseCluster()
@@ -217,11 +212,11 @@ func TestListConfiguredRulesExposesRedactionStructureWithoutText(t *testing.T) {
 				Names:      []string{"web-*"},
 				Labels:     policy.LabelFilter{Require: []string{"app=web"}},
 				Fields: []config.FieldRedaction{{
-					Path: "spec.containers[*].env", Action: "remove", Marker: strPtr("<hidden>"),
+					Path: "spec.containers[*].env", Action: "remove", Marker: new("<hidden>"),
 				}},
 				Replace: []config.ReplaceRedaction{
 					{Text: "super-secret-token"},
-					{Pattern: `tok-[0-9]+`, Marker: strPtr("[TOKEN]")},
+					{Pattern: `tok-[0-9]+`, Marker: new("[TOKEN]")},
 				},
 			}},
 		}},

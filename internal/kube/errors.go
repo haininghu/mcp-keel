@@ -174,8 +174,7 @@ func (e *StatusError) Unwrap() error { return e.Sentinel }
 // when err carries no status. It uses a typed assertion and never parses the
 // error string.
 func HTTPStatus(err error) int {
-	var statusErr *StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*StatusError](err); ok {
 		return statusErr.Code
 	}
 	return 0

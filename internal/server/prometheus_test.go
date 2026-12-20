@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -59,9 +60,7 @@ func promServiceLabels() map[string]string {
 
 func promQueryArgs(extra map[string]any) map[string]any {
 	args := map[string]any{"provider": "test", "context": "ctx", "datasource": "main", "query": "up"}
-	for key, value := range extra {
-		args[key] = value
-	}
+	maps.Copy(args, extra)
 	return args
 }
 
@@ -70,9 +69,7 @@ func promRangeArgs(extra map[string]any) map[string]any {
 		"provider": "test", "context": "ctx", "datasource": "main", "query": "up",
 		"start": "2026-11-19T09:00:00Z", "end": "2026-11-19T10:00:00Z", "step": "1m",
 	}
-	for key, value := range extra {
-		args[key] = value
-	}
+	maps.Copy(args, extra)
 	return args
 }
 

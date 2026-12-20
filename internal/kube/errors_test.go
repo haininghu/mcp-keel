@@ -15,8 +15,7 @@ func TestHTTPStatusTyped(t *testing.T) {
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("safeError(forbidden) = %v, want ErrForbidden", err)
 	}
-	var statusErr *StatusError
-	if !errors.As(err, &statusErr) {
+	if _, ok := errors.AsType[*StatusError](err); !ok {
 		t.Fatalf("safeError(forbidden) type = %T, want *StatusError", err)
 	}
 	if got := HTTPStatus(err); got != 403 {

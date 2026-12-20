@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -49,9 +50,7 @@ type logsOutput struct {
 // metadata.managedFields removed. It never mutates the fetched object.
 func pruneObject(obj *unstructured.Unstructured) map[string]any {
 	out := make(map[string]any, len(obj.Object))
-	for key, value := range obj.Object {
-		out[key] = value
-	}
+	maps.Copy(out, obj.Object)
 	meta, ok := out["metadata"].(map[string]any)
 	if !ok {
 		return out

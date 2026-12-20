@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -633,21 +634,15 @@ func validateResourceSyntax(resource string, allowWildcard bool) error {
 // validateLabelFilter checks that every entry is non-empty and that no entry is
 // both required and excluded.
 func validateLabelFilter(filter policy.LabelFilter) error {
-	for _, entry := range filter.Require {
-		if entry == "" {
-			return errors.New("empty labels.require entry")
-		}
+	if slices.Contains(filter.Require, "") {
+		return errors.New("empty labels.require entry")
 	}
-	for _, entry := range filter.Exclude {
-		if entry == "" {
-			return errors.New("empty labels.exclude entry")
-		}
+	if slices.Contains(filter.Exclude, "") {
+		return errors.New("empty labels.exclude entry")
 	}
 	for _, entry := range filter.Require {
-		for _, excluded := range filter.Exclude {
-			if entry == excluded {
-				return fmt.Errorf("label %q is both required and excluded", entry)
-			}
+		if slices.Contains(filter.Exclude, entry) {
+			return fmt.Errorf("label %q is both required and excluded", entry)
 		}
 	}
 	return nil
@@ -685,7 +680,7 @@ func validDNSSubdomain(s string) bool {
 	if s == "" || len(s) > 253 {
 		return false
 	}
-	for _, part := range strings.Split(s, ".") {
+	for part := range strings.SplitSeq(s, ".") {
 		if part == "" || len(part) > 63 || !dnsLabelRE.MatchString(part) {
 			return false
 		}

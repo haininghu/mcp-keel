@@ -76,7 +76,7 @@ func TestPrometheusQueryRequest(t *testing.T) {
 
 	_, err := cluster.PrometheusQuery(context.Background(), testDatasource(), PrometheusQueryParams{
 		Query:            "up",
-		Time:             timePtr(time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)),
+		Time:             new(time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)),
 		Timeout:          10 * time.Second,
 		MaxResponseBytes: 1 << 20,
 	})
@@ -260,7 +260,7 @@ func TestPrometheusJSONNumber(t *testing.T) {
 	}, 1)
 
 	resp, err := cluster.PrometheusQuery(context.Background(), testDatasource(), PrometheusQueryParams{
-		Query: "up", Time: timePtr(time.Now()), Timeout: time.Second, MaxResponseBytes: 1 << 20,
+		Query: "up", Time: new(time.Now()), Timeout: time.Second, MaxResponseBytes: 1 << 20,
 	})
 	if err != nil {
 		t.Fatalf("PrometheusQuery: %v", err)
@@ -379,8 +379,6 @@ func TestPrometheusService(t *testing.T) {
 	}
 }
 
-func timePtr(t time.Time) *time.Time { return &t }
-
 // TestPrometheusFractionalSecondsSurvive verifies fractional seconds survive to
 // the wire (RFC3339Nano), not silently truncated (M2).
 func TestPrometheusFractionalSecondsSurvive(t *testing.T) {
@@ -393,7 +391,7 @@ func TestPrometheusFractionalSecondsSurvive(t *testing.T) {
 
 	_, err := cluster.PrometheusQuery(context.Background(), testDatasource(), PrometheusQueryParams{
 		Query:            "up",
-		Time:             timePtr(time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)),
+		Time:             new(time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)),
 		Timeout:          time.Second,
 		MaxResponseBytes: 1 << 20,
 	})

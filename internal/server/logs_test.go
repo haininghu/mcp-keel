@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -30,9 +31,7 @@ func logsArgs(namespace, podName string, extra map[string]any) map[string]any {
 		"provider": "test", "context": "ctx",
 		"namespace": namespace, "pod": podName,
 	}
-	for key, value := range extra {
-		args[key] = value
-	}
+	maps.Copy(args, extra)
 	return args
 }
 
