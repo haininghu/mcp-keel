@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -57,6 +58,7 @@ const (
 type environment struct {
 	restConfig *rest.Config
 	dynamic    dynamic.Interface
+	registry   *kube.Registry
 
 	kubeconfigPath string
 	configPath     string
@@ -108,7 +110,9 @@ func requireEnv(t *testing.T) *environment {
 }
 
 // resolveAssetsDir locates the envtest binaries. KUBEBUILDER_ASSETS wins, then
-// the setup-envtest default location is searched for a matching k8s directory.
+// the setup-envtest default directory is searched directly for a matching
+// versioned assets directory; SetupEnvtestDefaultBinaryAssetsDirectory already
+// returns the ".../kubebuilder-envtest/k8s" directory that contains them.
 func resolveAssetsDir() (string, bool) {
 	if dir := os.Getenv("KUBEBUILDER_ASSETS"); dir != "" {
 		if isDir(dir) {
@@ -119,7 +123,7 @@ func resolveAssetsDir() (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	pattern := filepath.Join(base, "k8s", "*-"+runtime.GOOS+"-"+runtime.GOARCH)
+	pattern := filepath.Join(base, "*-"+runtime.GOOS+"-"+runtime.GOARCH)
 	matches, _ := filepath.Glob(pattern)
 	if len(matches) == 0 {
 		return "", false
@@ -218,6 +222,7 @@ func (e *environment) connectInProcess() error {
 	if err != nil {
 		return fmt.Errorf("kube registry: %w", err)
 	}
+	e.registry = registry
 	srv := server.New(cfg, server.KubeRegistry(registry), logger)
 
 	ctx := context.Background()
@@ -309,7 +314,8 @@ providers:
 
       # Read pods, deployments and (via the allow wildcard) everything else that
       # is neither sensitive nor a subresource. The wildcard must NOT reach
-      # secrets, so "secrets:get" is intentionally absent.
+      # secrets, so "secrets:get" is intentionally absent. Scaling is a narrow
+      # exception: exactly one mutating capability is granted.
       - namespaces: ["*"]
         effect: allow
         capabilities:
@@ -317,6 +323,7 @@ providers:
           - core/pods:list
           - apps/deployments:get
           - apps/deployments:list
+          - apps/deployments/scale:update
           - "*:get"
           - "*:list"
 
@@ -392,6 +399,9 @@ func (e *environment) createFixtures() error {
 	}
 
 	if err := e.createObject(ctx, deploymentsGVR, "allowed", deploymentResource("web-deploy")); err != nil {
+		return err
+	}
+	if err := e.createObject(ctx, deploymentsGVR, "blocked", deploymentResource("blocked-deploy")); err != nil {
 		return err
 	}
 	if err := e.createObject(ctx, secretsGVR, "allowed", secretResource("creds")); err != nil {
@@ -645,6 +655,109 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("truncated = false, want true for a clamped list")
 		}
 	})
+
+	t.Run("scale_changes_only_replicas", func(t *testing.T) {
+		out := env.callOK(t, "scale", map[string]any{
+			"provider": mainProvider, "context": contextName,
+			"namespace": "allowed", "name": "web-deploy", "replicas": 3,
+		})
+		if got := out["resource"]; got != "apps/deployments/scale" {
+			t.Fatalf("resource = %v, want %q", got, "apps/deployments/scale")
+		}
+		if prev := scaleFloat(t, out["previousReplicas"]); prev != 1 {
+			t.Fatalf("previousReplicas = %v, want 1", prev)
+		}
+		if rep := scaleFloat(t, out["replicas"]); rep != 3 {
+			t.Fatalf("replicas = %v, want 3", rep)
+		}
+
+		obj := getDeployment(t, env, "allowed", "web-deploy")
+		replicas, _, err := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+		if err != nil || replicas != 3 {
+			t.Fatalf("spec.replicas = %v (err %v), want 3", replicas, err)
+		}
+		if got := obj.GetLabels()["app"]; got != "web" {
+			t.Fatalf("labels.app = %v, want web (labels must be untouched)", got)
+		}
+		for _, path := range [][]string{{"spec", "selector"}, {"spec", "template"}} {
+			if _, found, _ := unstructured.NestedMap(obj.Object, path...); !found {
+				t.Fatalf("spec.%s was dropped by the scale", path[1])
+			}
+		}
+	})
+
+	t.Run("scale_to_zero", func(t *testing.T) {
+		out := env.callOK(t, "scale", map[string]any{
+			"provider": mainProvider, "context": contextName,
+			"namespace": "allowed", "name": "web-deploy", "replicas": 0,
+		})
+		if rep := scaleFloat(t, out["replicas"]); rep != 0 {
+			t.Fatalf("replicas = %v, want 0", rep)
+		}
+		if replicas, _, _ := unstructured.NestedInt64(getDeployment(t, env, "allowed", "web-deploy").Object, "spec", "replicas"); replicas != 0 {
+			t.Fatalf("deployment spec.replicas = %v, want 0", replicas)
+		}
+	})
+
+	t.Run("denied_scale_leaves_replicas_unchanged", func(t *testing.T) {
+		env.callNotFound(t, "scale", map[string]any{
+			"provider": mainProvider, "context": contextName,
+			"namespace": "blocked", "name": "blocked-deploy", "replicas": 5,
+		})
+		replicas, _, _ := unstructured.NestedInt64(getDeployment(t, env, "blocked", "blocked-deploy").Object, "spec", "replicas")
+		if replicas != 1 {
+			t.Fatalf("blocked deployment spec.replicas = %v, want 1 (denied call must not write)", replicas)
+		}
+	})
+}
+
+// TestScaleStaleResourceVersionConflicts drives the kube layer directly against
+// the real envtest API server: a conditional PUT carrying an outdated
+// resourceVersion is a conflict and leaves the Deployment unchanged.
+func TestScaleStaleResourceVersionConflicts(t *testing.T) {
+	env := requireEnv(t)
+	cluster, err := env.registry.Cluster(mainProvider, contextName)
+	if err != nil {
+		t.Fatalf("cluster: %v", err)
+	}
+	ctx := context.Background()
+
+	before := getDeployment(t, env, "allowed", "web-deploy")
+	rv := before.GetResourceVersion()
+	uid := string(before.GetUID())
+
+	// The first conditional PUT carries the current resourceVersion: it succeeds.
+	if _, err := cluster.ScaleDeployment(ctx, "allowed", "web-deploy", 7, rv, uid); err != nil {
+		t.Fatalf("ScaleDeployment with the current rv: %v", err)
+	}
+
+	// The stale resourceVersion is now rejected; the Deployment keeps 7.
+	if _, err := cluster.ScaleDeployment(ctx, "allowed", "web-deploy", 8, rv, uid); !errors.Is(err, kube.ErrConflict) {
+		t.Fatalf("ScaleDeployment with a stale rv error = %v, want ErrConflict", err)
+	}
+	if replicas, _, _ := unstructured.NestedInt64(getDeployment(t, env, "allowed", "web-deploy").Object, "spec", "replicas"); replicas != 7 {
+		t.Fatalf("deployment spec.replicas = %v, want 7 (a stale rv must not write)", replicas)
+	}
+}
+
+// getDeployment fetches a Deployment through the raw dynamic client.
+func getDeployment(t *testing.T, env *environment, namespace, name string) *unstructured.Unstructured {
+	t.Helper()
+	obj, err := env.dynamic.Resource(deploymentsGVR).Namespace(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get deployment %s/%s: %v", namespace, name, err)
+	}
+	return obj
+}
+
+// scaleFloat reads an int32 field that decodeJSON turned into a JSON float64.
+func scaleFloat(t *testing.T, value any) float64 {
+	t.Helper()
+	n, ok := value.(float64)
+	if !ok {
+		t.Fatalf("value type = %T, want float64", value)
+	}
+	return n
 }
 
 func providerNames(t *testing.T, out map[string]any) []string {

@@ -142,6 +142,128 @@ func TestPrometheusUnknownDatasource(t *testing.T) {
 	if !strings.Contains(message, "unknown datasource") {
 		t.Fatalf("error = %q, want unknown datasource", message)
 	}
+	if !strings.Contains(message, "main") {
+		t.Fatalf("error = %q, want the configured datasource name", message)
+	}
+	if cluster.promServiceCalls != 0 {
+		t.Fatalf("promServiceCalls = %d, want 0", cluster.promServiceCalls)
+	}
+}
+
+// TestPrometheusDatasourceDefaultsToSole verifies that an omitted datasource is
+// resolved to the provider's only datasource (a single-datasource provider needs
+// no name input), and that the envelope reports the resolved name.
+func TestPrometheusDatasourceDefaultsToSole(t *testing.T) {
+	cfg := promConfig([]config.RuleConfig{
+		promAllowRule([]string{"monitoring"}, policy.VerbQuery),
+		promAllowRule([]string{"monitoring"}, policy.VerbRange),
+	})
+	cluster := baseCluster()
+	cluster.promServiceLabels = promServiceLabels()
+	cluster.promResp = promVectorResponse()
+	env := newTestEnv(t, cfg, cluster)
+
+	out := env.callOK("prometheus_query", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+	})
+	if out["datasource"] != "main" {
+		t.Fatalf("datasource = %v, want the sole configured name main", out["datasource"])
+	}
+	if cluster.promQueryCalls != 1 {
+		t.Fatalf("promQueryCalls = %d, want 1", cluster.promQueryCalls)
+	}
+
+	rangeOut := env.callOK("prometheus_query_range", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+		"start": "2026-11-19T09:00:00Z", "end": "2026-11-19T10:00:00Z", "step": "1m",
+	})
+	if rangeOut["datasource"] != "main" {
+		t.Fatalf("range datasource = %v, want main", rangeOut["datasource"])
+	}
+	if cluster.promQueryCalls != 2 {
+		t.Fatalf("promQueryCalls = %d, want 2 (one instant, one range)", cluster.promQueryCalls)
+	}
+}
+
+// TestPrometheusDatasourceAutoSelectStillDenies verifies that resolving the sole
+// datasource automatically does not bypass authorization: the policy still
+// decides, and a scope-only deny stays "not found" without an API call.
+func TestPrometheusDatasourceAutoSelectStillDenies(t *testing.T) {
+	cfg := promConfig([]config.RuleConfig{
+		{Namespaces: []string{"monitoring"}, Effect: policy.EffectDeny},
+		promAllowRule([]string{"monitoring"}, policy.VerbQuery),
+	})
+	cluster := baseCluster()
+	env := newTestEnv(t, cfg, cluster)
+
+	message := env.callErr("prometheus_query", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+	})
+	if !strings.Contains(message, "not found") {
+		t.Fatalf("error = %q, want not found", message)
+	}
+	if cluster.promServiceCalls != 0 || cluster.promQueryCalls != 0 {
+		t.Fatalf("calls = %d/%d, want 0/0", cluster.promServiceCalls, cluster.promQueryCalls)
+	}
+}
+
+// TestPrometheusDatasourceAmbiguous verifies that an omitted datasource with
+// several configured datasources is an error that names them, without an API
+// call.
+func TestPrometheusDatasourceAmbiguous(t *testing.T) {
+	cfg := promConfig([]config.RuleConfig{promAllowRule([]string{"monitoring"}, policy.VerbQuery)})
+	cfg.Providers[0].Prometheus = append(cfg.Providers[0].Prometheus, config.PrometheusDatasource{
+		Name: "secondary", Namespace: "monitoring", Service: "prometheus-2", Port: 9090,
+	})
+	cluster := baseCluster()
+	env := newTestEnv(t, cfg, cluster)
+
+	message := env.callErr("prometheus_query", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+	})
+	for _, want := range []string{"multiple datasources", "main", "secondary"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("error = %q, want %q", message, want)
+		}
+	}
+	if cluster.promServiceCalls != 0 || cluster.promQueryCalls != 0 {
+		t.Fatalf("calls = %d/%d, want 0/0", cluster.promServiceCalls, cluster.promQueryCalls)
+	}
+
+	// The range tool shares the resolution path.
+	rangeMessage := env.callErr("prometheus_query_range", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+		"start": "2026-11-19T09:00:00Z", "end": "2026-11-19T10:00:00Z", "step": "1m",
+	})
+	for _, want := range []string{"multiple datasources", "main", "secondary"} {
+		if !strings.Contains(rangeMessage, want) {
+			t.Fatalf("range error = %q, want %q", rangeMessage, want)
+		}
+	}
+
+	// An explicit name still selects the matching datasource.
+	cluster = baseCluster()
+	cluster.promServiceLabels = promServiceLabels()
+	cluster.promResp = promVectorResponse()
+	env = newTestEnv(t, cfg, cluster)
+	if out := env.callOK("prometheus_query", promQueryArgs(map[string]any{"datasource": "secondary"})); out["datasource"] != "secondary" {
+		t.Fatalf("datasource = %v, want secondary", out["datasource"])
+	}
+}
+
+// TestPrometheusNoDatasource verifies a clear configuration error when the
+// provider configures no datasource at all.
+func TestPrometheusNoDatasource(t *testing.T) {
+	cfg := baseConfig([]config.RuleConfig{promAllowRule([]string{"monitoring"}, policy.VerbQuery)})
+	cluster := baseCluster()
+	env := newTestEnv(t, cfg, cluster)
+
+	message := env.callErr("prometheus_query", map[string]any{
+		"provider": "test", "context": "ctx", "query": "up",
+	})
+	if !strings.Contains(message, "no prometheus datasource configured") {
+		t.Fatalf("error = %q, want a no-datasource configuration error", message)
+	}
 	if cluster.promServiceCalls != 0 {
 		t.Fatalf("promServiceCalls = %d, want 0", cluster.promServiceCalls)
 	}
@@ -676,19 +798,24 @@ func TestPrometheusSchemaRequiresMandatoryFields(t *testing.T) {
 	env := newTestEnv(t, baseConfig(nil), baseCluster())
 
 	query := toolRequiredFields(t, env, "prometheus_query")
-	for _, field := range []string{"provider", "context", "datasource", "query"} {
+	for _, field := range []string{"provider", "context", "query"} {
 		if !query[field] {
 			t.Errorf("%s is not required in the prometheus_query schema", field)
 		}
 	}
-	if query["time"] {
-		t.Error("time must be optional in the prometheus_query schema")
+	for _, field := range []string{"time", "datasource"} {
+		if query[field] {
+			t.Errorf("%s must be optional in the prometheus_query schema", field)
+		}
 	}
 
 	rng := toolRequiredFields(t, env, "prometheus_query_range")
-	for _, field := range []string{"provider", "context", "datasource", "query", "start", "end", "step"} {
+	for _, field := range []string{"provider", "context", "query", "start", "end", "step"} {
 		if !rng[field] {
 			t.Errorf("%s is not required in the prometheus_query_range schema", field)
 		}
+	}
+	if rng["datasource"] {
+		t.Error("datasource must be optional in the prometheus_query_range schema")
 	}
 }

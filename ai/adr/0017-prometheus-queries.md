@@ -45,6 +45,10 @@ configuration is validated at load: the name is an identifier, the namespace and
 names, and the port is an integer in `1..65535`. Named ports, URL paths and schemes are not configurable
 in v1.
 
+The tools take the name as an optional `datasource` input. Omitting it selects the provider's only
+datasource, so a single-datasource provider never requires the agent to guess the name; with several
+datasources the error lists the configured names. The response envelope always reports the resolved name.
+
 Namespace, service and port are configuration, never tool input. There is no URL, path or port argument
 on the tools. The server builds exactly two paths:
 
@@ -189,9 +193,11 @@ the agent cannot supply a resource, path, service, port or verb. The mapping `pr
 - The policy vocabulary grows by two resource-specific verbs; documentation and validation must state
   that verbs are resource-dependent.
 - `list_configured_rules` shows `prometheus:query` and `prometheus:range` and the datasource **names**
-  (the policy `name` dimension and the required `datasource` input), but never namespace, service or port.
+  (the policy `name` dimension and the optional `datasource` input), but never namespace, service or port.
   `policy_read` therefore additionally discloses the names of datasources that no `names` filter lists;
-  `list_clusters` is unchanged.
+  `list_clusters` is unchanged. The names are not confidential: the ambiguity and unknown-name errors
+  list them even without `policy_read`, because the agent cannot use the tool otherwise. Namespace,
+  service and port stay configuration.
 - The service proxy is an implementation detail. A future direct-URL transport can be added behind the
   same capabilities without changing the policy contract.
 - The threat model gains an outbound request path to a fixed API-server endpoint, a new data source

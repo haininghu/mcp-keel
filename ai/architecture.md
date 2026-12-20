@@ -126,8 +126,9 @@ keeps the pre-check an optimization only - it never grants, and it never over-de
 ## Prometheus flow
 
 1. Validate `provider`, `context`, `datasource`, `query` and (range) `start`/`end`/`step`.
-2. Resolve the datasource from configuration; an unknown name is a configuration error. The synthetic
-   resource `prometheus` is resolved directly, never through discovery (ADR 0017).
+2. Resolve the datasource from configuration; an omitted name selects the provider's only datasource, and
+   an unknown name is a configuration error. The synthetic resource `prometheus` is resolved directly,
+   never through discovery (ADR 0017).
 3. Pre-check with the dimensions known now (namespace, `prometheus`, `query` or `range`, datasource name).
 4. Fetch the Service (existence, port validation, labels); the Service object is never returned.
 5. Full authorization with the Service labels (and the namespace marker if enabled); `names` filters match

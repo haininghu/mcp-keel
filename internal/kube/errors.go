@@ -15,6 +15,10 @@ var (
 	// ErrNotFound reports that the requested object does not exist, or that the
 	// API server concealed its existence.
 	ErrNotFound = errors.New("kube: not found")
+	// ErrConflict reports that a conditional update was rejected because the
+	// resource changed since it was read (HTTP 409). The caller must re-read
+	// before retrying; the kube layer never retries (ADR 0018).
+	ErrConflict = errors.New("kube: conflict")
 	// ErrForbidden reports that the configured identity lacks RBAC permission.
 	ErrForbidden = errors.New("kube: forbidden")
 	// ErrUnauthorized reports that the API server rejected the credentials.
@@ -133,6 +137,8 @@ func safeError(err error) error {
 	switch {
 	case apierrors.IsNotFound(err):
 		return ErrNotFound
+	case apierrors.IsConflict(err):
+		return withStatus(ErrConflict, err)
 	case apierrors.IsForbidden(err):
 		return withStatus(ErrForbidden, err)
 	case apierrors.IsUnauthorized(err):

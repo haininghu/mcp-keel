@@ -1,6 +1,8 @@
 package policy
 
-// Verb is a read-only operation that the policy can authorize.
+// Verb is an operation that the policy can authorize. All verbs except update
+// are read-only; update sets spec.replicas of an apps/v1 Deployment through the
+// deployments/scale subresource (ADR 0018).
 type Verb string
 
 const (
@@ -16,6 +18,11 @@ const (
 	// resource "prometheus" (ADR 0017). It is never valid with any other
 	// resource or with the resource wildcard.
 	VerbRange Verb = "range"
+	// VerbUpdate authorizes scaling a Deployment through the deployments/scale
+	// subresource (ADR 0018). It is valid only with the exact resource
+	// "apps/deployments/scale"; get, list, query and range never imply it and it
+	// never implies them.
+	VerbUpdate Verb = "update"
 	// VerbWildcard matches every verb. It is only valid on deny rules (ADR 0011).
 	VerbWildcard Verb = "*"
 )
@@ -24,6 +31,13 @@ const (
 // query tools (ADR 0017): the literal "prometheus". It is resolved only for the
 // query and range verbs and never through discovery.
 const PrometheusResourceName = "prometheus"
+
+// ScaleResourceName is the exact resource identifier of the scale tool
+// (ADR 0018): the literal "apps/deployments/scale". The update verb is valid
+// only with this exact string; alias spellings such as "deployments/scale" and
+// group- or base-resource-qualified forms are rejected at configuration load.
+// Unlike "prometheus", this resource is real and canonicalised through discovery.
+const ScaleResourceName = "apps/deployments/scale"
 
 // PrometheusResource returns the canonical synthetic resource of the Prometheus
 // query tools (ADR 0017). It names an operation whose wire mapping is fixed in

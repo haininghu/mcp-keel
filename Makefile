@@ -17,8 +17,8 @@ test-race:
 	go test -race ./...
 
 # End-to-end smoke tests against a real API server (envtest) and the built
-# binary over stdio. Requires the envtest assets; export KUBEBUILDER_ASSETS,
-# for example: export KUBEBUILDER_ASSETS="$(setup-envtest use -p path)".
+# binary over stdio. Locates the envtest assets via KUBEBUILDER_ASSETS or the
+# setup-envtest default location (fetch them with setup-envtest use -p path).
 # Without the assets the tests skip instead of failing.
 test-e2e:
 	go test -tags=e2e -count=1 ./e2e/...

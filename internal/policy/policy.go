@@ -189,10 +189,11 @@ func validateNameFilter(filter NameFilter) error {
 
 // knownVerb reports whether v is a verb the policy engine can structurally
 // compile. Verb pairing rules live in the configuration layer; policy.Build
-// validates structure only (ADR 0017).
+// validates structure only (ADR 0017, ADR 0018). No verb implies another:
+// matchesVerb compares exact names and the deny-only wildcard.
 func knownVerb(v Verb) bool {
 	switch v {
-	case VerbGet, VerbList, VerbQuery, VerbRange:
+	case VerbGet, VerbList, VerbQuery, VerbRange, VerbUpdate:
 		return true
 	case VerbWildcard:
 		// Normalised away before this call; the wildcard is handled separately.

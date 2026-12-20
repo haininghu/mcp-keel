@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,7 +18,7 @@ import (
 type prometheusQueryInput struct {
 	Provider   string `json:"provider" jsonschema:"logical provider name"`
 	Context    string `json:"context" jsonschema:"kubeconfig context; must match the provider's contexts"`
-	Datasource string `json:"datasource" jsonschema:"configured Prometheus datasource name (unique per provider)"`
+	Datasource string `json:"datasource,omitempty" jsonschema:"configured Prometheus datasource name; optional when the provider has exactly one datasource"`
 	Query      string `json:"query" jsonschema:"PromQL expression"`
 	Time       string `json:"time,omitempty" jsonschema:"RFC3339 evaluation timestamp; defaults to now"`
 }
@@ -27,7 +28,7 @@ type prometheusQueryInput struct {
 type prometheusRangeInput struct {
 	Provider   string `json:"provider" jsonschema:"logical provider name"`
 	Context    string `json:"context" jsonschema:"kubeconfig context; must match the provider's contexts"`
-	Datasource string `json:"datasource" jsonschema:"configured Prometheus datasource name (unique per provider)"`
+	Datasource string `json:"datasource,omitempty" jsonschema:"configured Prometheus datasource name; optional when the provider has exactly one datasource"`
 	Query      string `json:"query" jsonschema:"PromQL expression"`
 	Start      string `json:"start" jsonschema:"RFC3339 start timestamp (inclusive)"`
 	End        string `json:"end" jsonschema:"RFC3339 end timestamp (inclusive)"`
@@ -277,19 +278,43 @@ func (s *Server) prometheusCall(
 }
 
 // prometheusDatasource resolves a configured datasource name for a provider. An
-// unknown name is a configuration error (ADR 0017), not an object-existence
-// oracle.
+// empty name selects the provider's only datasource, so an agent that cannot
+// guess the configured name still works; with several datasources the error
+// lists them. An unknown name is a configuration error (ADR 0017), not an
+// object-existence oracle.
 func (s *Server) prometheusDatasource(provider, name string) (*config.PrometheusDatasource, error) {
 	p, ok := s.providers[provider]
 	if !ok {
 		return nil, fmt.Errorf("unknown provider %q", provider)
+	}
+	if len(p.Prometheus) == 0 {
+		return nil, fmt.Errorf("provider %q has no prometheus datasource configured", provider)
+	}
+	if name == "" {
+		if len(p.Prometheus) == 1 {
+			return &p.Prometheus[0], nil
+		}
+		return nil, fmt.Errorf("provider %q configures multiple datasources (%s); pass one as datasource",
+			provider, datasourceNames(p.Prometheus))
 	}
 	for i := range p.Prometheus {
 		if p.Prometheus[i].Name == name {
 			return &p.Prometheus[i], nil
 		}
 	}
-	return nil, fmt.Errorf("unknown datasource %q for provider %q", name, provider)
+	return nil, fmt.Errorf("unknown datasource %q for provider %q; configured: %s",
+		name, provider, datasourceNames(p.Prometheus))
+}
+
+// datasourceNames returns the configured datasource names in configuration
+// order, comma-separated, for error messages. Names are configuration, never
+// namespace, service or port.
+func datasourceNames(datasources []config.PrometheusDatasource) string {
+	names := make([]string, 0, len(datasources))
+	for i := range datasources {
+		names = append(names, datasources[i].Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 // prometheusQueryTimeout returns the effective Prometheus timeout for a provider:

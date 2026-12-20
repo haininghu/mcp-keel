@@ -63,6 +63,8 @@ catch bypasses. The policy engine is backend-agnostic, so most of it is testable
 | large Prometheus numbers (> 2^53) | preserved via `json.Number` |
 | more than `max_prometheus_concurrency` queries | rejected immediately, not queued |
 | an unknown `datasource` | configuration error, not an object-existence oracle |
+| an omitted `datasource` with one configured datasource | resolved automatically; the envelope reports the name |
+| an omitted `datasource` with several configured datasources | configuration error that lists the names |
 | a 403 on the Service fetch or the proxy | `forbidden` with HTTP status (accepted rights oracle) |
 | a Prometheus error JSON | sanitized, length-capped, control chars stripped |
 | a credential-plugin failure during a query | secret-free classification, never plugin output |
@@ -72,9 +74,13 @@ catch bypasses. The policy engine is backend-agnostic, so most of it is testable
 ```bash
 go test ./...
 go test -race ./...
+go test -tags=e2e -count=1 ./e2e/...   # end-to-end tests; need envtest assets
 go vet ./...
 gofmt -l .        # must print nothing
 ```
+
+The end-to-end tests locate the envtest assets via `KUBEBUILDER_ASSETS` or the setup-envtest default
+directory; they are run in CI.
 
 ## Notes
 

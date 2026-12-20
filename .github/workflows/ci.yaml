@@ -45,3 +45,24 @@ jobs:
 
       - name: Test
         run: make test
+
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install envtest assets
+        run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3
+
+      - name: End-to-end tests
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          KUBEBUILDER_ASSETS="$(setup-envtest use -p path)" make test-e2e

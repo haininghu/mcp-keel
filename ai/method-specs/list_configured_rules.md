@@ -23,7 +23,8 @@ None.
 2. Include a provider only when `policy_read: true`.
 3. Emit each rule's scope (`namespaces`), `effect` and configured capabilities with their filters.
 4. Emit the provider's Prometheus datasource **names** (`providers[].prometheus[].name`), in configuration
-   order. Namespace, service and port are never emitted (ADR 0017).
+   order. Namespace, service and port are never emitted (ADR 0017). The names are also the `datasource`
+   tool input; an agent needs them only when a provider configures more than one datasource.
 5. Emit the provider's redaction structure (resources, scopes, field paths, patterns) but **never** the
    `text` literals: they are secret material (ADR 0015).
 6. Never emit effective access, object state, tokens or kubeconfig contents. The `policy_read` flag and

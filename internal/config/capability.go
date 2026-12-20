@@ -166,9 +166,11 @@ func parseNameFilter(node *yaml.Node) (policy.NameFilter, error) {
 
 // validate checks the capability against the resource grammar (ADR 0012, syntax
 // only) and the rule effect (a "*" verb is only valid on deny rules). The verb
-// vocabulary and the pairing rules are enforced here (ADR 0017): the verbs
-// "query" and "range" are valid only with the exact resource "prometheus",
-// never with the resource wildcard or a group/subresource-qualified form.
+// vocabulary and the pairing rules are enforced here: the verbs "query" and
+// "range" are valid only with the exact resource "prometheus" (ADR 0017), and
+// the verb "update" is valid only with the exact resource "apps/deployments/scale"
+// on allow rules, or that exact resource or the resource wildcard on deny rules
+// (ADR 0018).
 func (g *CapabilityGrant) validate(effect policy.Effect) error {
 	if err := validateResourceSyntax(g.Resource, true); err != nil {
 		return err
@@ -186,8 +188,12 @@ func (g *CapabilityGrant) validate(effect policy.Effect) error {
 			return fmt.Errorf("verb %q is only valid with the exact resource %q, got %q",
 				g.Verb, policy.PrometheusResourceName, g.Resource)
 		}
+	case g.Verb == policy.VerbUpdate:
+		if err := validateScaleUpdate(g, effect); err != nil {
+			return err
+		}
 	case g.Verb != policy.VerbGet && g.Verb != policy.VerbList:
-		return fmt.Errorf("verb must be get, list, query or range, got %q", g.Verb)
+		return fmt.Errorf("verb must be get, list, query, range or update, got %q", g.Verb)
 	}
 	if err := validateLabelFilter(g.Filter.Labels); err != nil {
 		return err
@@ -196,4 +202,24 @@ func (g *CapabilityGrant) validate(effect policy.Effect) error {
 		return err
 	}
 	return nil
+}
+
+// validateScaleUpdate enforces the update-verb pairing rules of ADR 0018: the
+// scale tool only ever writes apps/deployments/scale, so a grant for any other
+// resource is dead and rejected. An allow rule must name the exact subresource;
+// a deny rule may name it or use the resource wildcard ("*:update", which on a
+// deny rule already covers everything).
+func validateScaleUpdate(g *CapabilityGrant, effect policy.Effect) error {
+	if effect == policy.EffectAllow {
+		if g.Resource != policy.ScaleResourceName {
+			return fmt.Errorf("verb %q on an allow rule is only valid with the exact resource %q, got %q",
+				g.Verb, policy.ScaleResourceName, g.Resource)
+		}
+		return nil
+	}
+	if g.Wildcard || g.Resource == policy.ScaleResourceName {
+		return nil
+	}
+	return fmt.Errorf("verb %q on a deny rule is only valid with the exact resource %q or the resource wildcard, got %q",
+		g.Verb, policy.ScaleResourceName, g.Resource)
 }

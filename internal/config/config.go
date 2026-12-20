@@ -39,6 +39,7 @@ const (
 	defaultMaxResponseBytes     = 8 << 20
 	defaultMaxLogBytes          = 256 << 10
 	defaultMaxLogLines          = 500
+	defaultMaxScaleReplicas     = 100
 	defaultNamespaceMarkerLabel = "mcp-keel.io/noai"
 
 	// Prometheus query bounds (ADR 0017), with server defaults and hard
@@ -56,6 +57,9 @@ const (
 	maxLogBytesLimit = 16 << 20
 	// maxLogLinesLimit is the hard upper bound for server.max_log_lines.
 	maxLogLinesLimit = 10000
+	// maxScaleReplicasLimit is the hard upper bound for
+	// server.max_scale_replicas.
+	maxScaleReplicasLimit = 10000
 
 	// maxPrometheusQueryLengthLimit is the hard upper bound for
 	// server.max_prometheus_query_length (64 KiB).
@@ -126,6 +130,9 @@ type ServerConfig struct {
 	// MaxLogLines is the default and maximum number of tailLines for the logs
 	// tool.
 	MaxLogLines int
+	// MaxScaleReplicas is the highest spec.replicas value the scale tool accepts
+	// (ADR 0018).
+	MaxScaleReplicas int
 	// MaxPrometheusQueryLength bounds a single Prometheus query string.
 	MaxPrometheusQueryLength int
 	// MaxPrometheusQueryRange bounds a range query's end-start span.
@@ -220,6 +227,7 @@ type rawServer struct {
 	MaxResponseBytes             *int               `yaml:"max_response_bytes"`
 	MaxLogBytes                  *int               `yaml:"max_log_bytes"`
 	MaxLogLines                  *int               `yaml:"max_log_lines"`
+	MaxScaleReplicas             *int               `yaml:"max_scale_replicas"`
 	MaxPrometheusQueryLength     *int               `yaml:"max_prometheus_query_length"`
 	MaxPrometheusQueryRange      *Duration          `yaml:"max_prometheus_query_range"`
 	MaxPrometheusQueryPoints     *int               `yaml:"max_prometheus_query_points"`
@@ -315,6 +323,7 @@ func applyServerDefaults(raw *rawServer) ServerConfig {
 		MaxResponseBytes:             defaultMaxResponseBytes,
 		MaxLogBytes:                  defaultMaxLogBytes,
 		MaxLogLines:                  defaultMaxLogLines,
+		MaxScaleReplicas:             defaultMaxScaleReplicas,
 		MaxPrometheusQueryLength:     defaultMaxPrometheusQueryLength,
 		MaxPrometheusQueryRange:      Duration(defaultMaxPrometheusQueryRange),
 		MaxPrometheusQueryPoints:     defaultMaxPrometheusQueryPoints,
@@ -363,6 +372,9 @@ func applyServerDefaults(raw *rawServer) ServerConfig {
 	}
 	if raw.MaxLogLines != nil {
 		server.MaxLogLines = *raw.MaxLogLines
+	}
+	if raw.MaxScaleReplicas != nil {
+		server.MaxScaleReplicas = *raw.MaxScaleReplicas
 	}
 	if raw.MaxPrometheusQueryLength != nil {
 		server.MaxPrometheusQueryLength = *raw.MaxPrometheusQueryLength
@@ -454,6 +466,9 @@ func (s *ServerConfig) validate() error {
 	}
 	if s.MaxLogLines <= 0 || s.MaxLogLines > maxLogLinesLimit {
 		return fmt.Errorf("max_log_lines: must be > 0 and <= %d, got %d", maxLogLinesLimit, s.MaxLogLines)
+	}
+	if s.MaxScaleReplicas < 1 || s.MaxScaleReplicas > maxScaleReplicasLimit {
+		return fmt.Errorf("max_scale_replicas: must be in 1..%d, got %d", maxScaleReplicasLimit, s.MaxScaleReplicas)
 	}
 	if s.MaxLogBytes >= s.MaxResponseBytes {
 		return fmt.Errorf("max_log_bytes: must be less than max_response_bytes (%d), got %d",

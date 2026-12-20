@@ -46,6 +46,10 @@ type fakeCluster struct {
 	marked    map[string]bool
 	markerErr error
 
+	scaleResult   int32
+	scaleErr      error
+	scaleRejected func(replicas int32) bool
+
 	canonicalCalls    int
 	canonicalAllCalls int
 	getCalls          int
@@ -54,6 +58,7 @@ type fakeCluster struct {
 	markerCalls       int
 	promServiceCalls  int
 	promQueryCalls    int
+	scaleCalls        int
 	lastListLimit     int
 	lastListNamespace string
 	lastLogsNamespace string
@@ -62,6 +67,11 @@ type fakeCluster struct {
 	lastPromDs        kube.PrometheusDatasource
 	lastPromQuery     kube.PrometheusQueryParams
 	lastPromRange     kube.PrometheusRangeParams
+	lastScaleNS       string
+	lastScaleName     string
+	lastScaleReplicas int32
+	lastScaleRV       string
+	lastScaleUID      string
 }
 
 func (f *fakeCluster) Canonicalize(_ context.Context, raw string) (policy.Resource, bool, error) {
@@ -120,6 +130,22 @@ func (f *fakeCluster) Get(_ context.Context, _ policy.Resource, _, _ string) (*u
 		return nil, kube.ErrNotFound
 	}
 	return f.getObj, nil
+}
+
+func (f *fakeCluster) ScaleDeployment(_ context.Context, namespace, name string, replicas int32, resourceVersion, uid string) (int32, error) {
+	f.scaleCalls++
+	f.lastScaleNS = namespace
+	f.lastScaleName = name
+	f.lastScaleReplicas = replicas
+	f.lastScaleRV = resourceVersion
+	f.lastScaleUID = uid
+	if f.scaleErr != nil {
+		return 0, f.scaleErr
+	}
+	if f.scaleRejected != nil && f.scaleRejected(replicas) {
+		return 0, &kube.StatusError{Sentinel: kube.ErrConflict, Code: 409}
+	}
+	return f.scaleResult, nil
 }
 
 func (f *fakeCluster) List(_ context.Context, _ policy.Resource, namespace, _ string, limit int) ([]unstructured.Unstructured, error) {
@@ -299,6 +325,7 @@ func baseConfig(rules []config.RuleConfig) *config.Config {
 			MaxResponseBytes: 8 << 20,
 			MaxLogBytes:      262144,
 			MaxLogLines:      500,
+			MaxScaleReplicas: 100,
 			NamespaceMarker:  config.NamespaceMarkerConfig{Label: "mcp-keel.io/noai"},
 		},
 		Providers: []config.ProviderConfig{{
@@ -320,24 +347,27 @@ func grant(resource string, verb policy.Verb) config.CapabilityGrant {
 func baseCluster() *fakeCluster {
 	return &fakeCluster{
 		resources: map[string]policy.Resource{
-			"pods":             {Name: "pods"},
-			"core/pods":        {Name: "pods"},
-			"pods/log":         {Name: "pods", Subresource: "log"},
-			"apps/deployments": {Group: "apps", Name: "deployments"},
-			"nodes":            {Name: "nodes"},
-			"namespaces":       {Name: "namespaces"},
-			"secrets":          {Name: "secrets"},
+			"pods":                   {Name: "pods"},
+			"core/pods":              {Name: "pods"},
+			"pods/log":               {Name: "pods", Subresource: "log"},
+			"apps/deployments":       {Group: "apps", Name: "deployments"},
+			"apps/deployments/scale": {Group: "apps", Name: "deployments", Subresource: "scale"},
+			"nodes":                  {Name: "nodes"},
+			"namespaces":             {Name: "namespaces"},
+			"secrets":                {Name: "secrets"},
 		},
 		namespaced: map[string]bool{
-			"pods":             true,
-			"pods/log":         true,
-			"apps/deployments": true,
-			"secrets":          true,
-			"nodes":            false,
-			"namespaces":       false,
+			"pods":                   true,
+			"pods/log":               true,
+			"apps/deployments":       true,
+			"apps/deployments/scale": true,
+			"secrets":                true,
+			"nodes":                  false,
+			"namespaces":             false,
 		},
-		marked:    map[string]bool{},
-		ambiguous: map[string]bool{},
+		marked:      map[string]bool{},
+		ambiguous:   map[string]bool{},
+		scaleResult: 3,
 	}
 }
 
@@ -368,6 +398,32 @@ func pod(name, namespace string, labels map[string]string) *unstructured.Unstruc
 		"spec":       map[string]any{"containers": []any{}},
 		"status":     map[string]any{"phase": "Running"},
 	}}
+}
+
+// deployment builds an apps/v1 Deployment carrying the fields the scale tool
+// reads from its parent: spec.replicas, metadata.resourceVersion and uid.
+func deployment(name, namespace string, labels map[string]string, replicas int64) *unstructured.Unstructured {
+	metadata := map[string]any{
+		"name":            name,
+		"namespace":       namespace,
+		"resourceVersion": "760",
+		"uid":             "deploy-uid",
+	}
+	if labels != nil {
+		metadata["labels"] = labelsAny(labels)
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata":   metadata,
+		"spec":       map[string]any{"replicas": replicas},
+	}}
+}
+
+func scaleArgs(namespace, name string, replicas any) map[string]any {
+	return map[string]any{
+		"provider": "test", "context": "ctx", "namespace": namespace, "name": name, "replicas": replicas,
+	}
 }
 
 func getArgs(resource, namespace, name string) map[string]any {

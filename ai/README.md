@@ -11,6 +11,7 @@ way it is, and the exact contract of every MCP tool. Prefer these documents over
 | `config-reference.md` | The authoritative configuration field reference.                     |
 | `threat-model.md`  | Assets, adversary, trust boundaries and mitigations.                     |
 | `testing.md`       | Test layers and the bypass matrix.                                       |
+| `bug-reports.md`   | Open review findings for later fixes.                                    |
 | `adr/`             | Architecture Decision Records: one decision per file, immutable once accepted. |
 | `method-specs/`    | Specification of each MCP tool and the shared authorization pipeline.    |
 

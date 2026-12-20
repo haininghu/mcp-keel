@@ -12,11 +12,15 @@ never accepts a URL, path, service, port or resource identifier (ADR 0017).
 |-------------|--------|----------|-------------------------------------------------------------------|
 | provider    | string | yes      | Logical provider name.                                            |
 | context     | string | yes      | Kubeconfig context; must match the provider's `contexts`.         |
-| datasource  | string | yes      | Configured datasource name (unique per provider).                 |
+| datasource  | string | no       | Configured datasource name; omitted selects the only one.         |
 | query       | string | yes      | PromQL expression; control characters rejected, length cap.       |
 | start       | string | yes      | RFC 3339 start timestamp (inclusive).                             |
 | end         | string | yes      | RFC 3339 end timestamp (inclusive); must not precede `start`.     |
 | step        | string | yes      | Positive Go duration (`15s`, `1m`); point count is bounded.       |
+
+`datasource` may be omitted when the provider configures exactly one datasource; the server then uses it
+and reports the resolved name in the envelope. With several datasources the omission is an error that
+lists the configured names, so an agent never has to guess.
 
 There is no `timeout`, `stats`, `lookback_delta`, `limit`, `max_series`, `url`, `path` or `method` input.
 
@@ -40,7 +44,8 @@ cluster.
 ## Authorization
 
 1. Resolve the provider and context; the context must match the provider's `contexts`.
-2. Resolve the datasource from configuration; an unknown name is a configuration error.
+2. Resolve the datasource from configuration; an omitted name selects the provider's only datasource. An
+   unknown name is a configuration error.
 3. Validate the arguments (`query`, `start`, `end`, `step`, length, range, point count).
 4. Policy-only pre-check with the known dimensions: a matching scope-only `deny` rule, or the absence of
    a granting `allow` rule, denies as "not found" **without** an API call.
@@ -75,8 +80,9 @@ must be limited on the Prometheus side (ADR 0017).
 
 ## Input validation
 
-- `provider`, `context` and `datasource` are matched against the configuration; unknown values are
-  rejected (`unknown datasource` is a configuration error, not an object-existence oracle).
+- `provider`, `context` and `datasource` are matched against the configuration; unknown values and an
+  omitted `datasource` with several configured datasources are rejected (`unknown datasource` and
+  `configures multiple datasources` are configuration errors, not an object-existence oracle).
 - `query` must be non-empty, must not contain control characters and must fit the length cap.
 - `start` and `end` must be strict RFC 3339 timestamps and `end >= start`.
 - `step` must be a positive Go duration; a zero or negative value is a validation error.
@@ -84,7 +90,10 @@ must be limited on the Prometheus side (ADR 0017).
 
 ## Errors
 
-- `unknown datasource` — the name is not configured for this provider.
+- `unknown datasource` — the name is not configured for this provider; the configured names are listed.
+- `configures multiple datasources` — the name was omitted and the provider configures more than one
+  datasource; the configured names are listed.
+- `provider has no prometheus datasource configured` — the provider configures none.
 - `not found` — the Service does not exist, or the request was denied (indistinguishable).
 - `forbidden` (with HTTP status) — the kubeconfig identity lacks `get` on Services or `services/proxy`.
 - `query failed (invalid)` — Prometheus rejected the expression or range; the sanitized

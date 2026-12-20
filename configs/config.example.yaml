@@ -116,7 +116,9 @@ providers:
     # (ADR 0017). The namespace, service and port are configuration, never tool
     # input. The name is unique per provider and is matched by the policy
     # "names" filters; the Service labels are matched by "labels" filters.
-    # The names are emitted by list_configured_rules when policy_read: true
+    # The tools accept the name as an optional "datasource" input: omitting it
+    # selects the only datasource, so an agent does not have to guess it. The
+    # names are emitted by list_configured_rules when policy_read: true
     # (never namespace, service or port).
     prometheus:
       - name: main
