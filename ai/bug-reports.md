@@ -9,6 +9,29 @@ The e2e asset-discovery bug and its missing CI coverage (finding 2) are already 
 Severity: **Critical** (data/availability or security boundary broken), **High** (correctness or contract
 broken), **Medium** (security/behavior risk or important test/doc gap), **Low** (edge case or polish).
 
+## Prioritized Overview
+
+| ID | Prio | Type | Short title | Status |
+|----|------|------|-------------|--------|
+| BR-01 | Critical | Correctness | Scale to 0 reports failure after a successful write | Open |
+| BR-02 | High | Security | Namespace-marker check races with the scale PUT (TOCTOU) | Open |
+| BR-03 | High | Documentation | ADR 0018, spec and docs for scale are missing | Open |
+| BR-04 | Medium | Documentation | "Exactly one PUT, never an automatic retry" is inaccurate | Open |
+| BR-05 | Medium | Security | Prometheus datasource names disclosed before authorization | Open / decision |
+| BR-06 | Medium | Security | `datasource` input unbounded and echoed in errors | Open |
+| BR-09 | Medium | Documentation | Scale is an absolute setter; CAS/HPA/admission undocumented | Open |
+| BR-10 | Medium | Documentation | Update-only callers get parent state but cannot "re-read" | Open |
+| BR-12 | Medium | Dependencies | `go.sum` is not tidy after the dependency update | Open |
+| BR-13 | Medium | Security | Prometheus `warnings`/`infos` bypass content redaction | Open |
+| BR-18 | Medium | Correctness | Redaction depth cap applies even with no redaction rules | Open |
+| BR-07 | Low | Correctness | Scale response budget checked before write with requested value | Open |
+| BR-08 | Low | Correctness | Fixed `apps/v1` GVR bypasses the preferred-version contract | Open |
+| BR-11 | Low | Correctness | `validateText` reports the value length instead of the limit | Open |
+| BR-14 | Low | Correctness | `PrometheusError.Error()` mutates the receiver | Open |
+| BR-15 | Low | Documentation | No warning for redaction no-op paths | Open |
+| BR-16 | Low | Correctness | Budget guarantees violated with very small limits | Open |
+| BR-17 | Low | Robustness | Prometheus JSON parser accepts trailing data and unknown status | Open |
+
 ## BR-01 — `scale` to 0 reports failure after a successful write
 
 - **Severity:** Critical
@@ -105,9 +128,11 @@ broken), **Medium** (security/behavior risk or important test/doc gap), **Low** 
   configured datasources, or passing an unknown name, returns an error listing every configured name.
   A caller with a valid provider/context gets the names without `prometheus:query`/`:range` and even
   with `policy_read: false` or `names`-filter exclusions.
-- **Status of decision:** The edited ADR 0017 accepts this as intentional ("names are not confidential"),
-  but `README.md`, `ai/config-reference.md`, tool descriptions and `ai/threat-model.md` do not reflect
-  the error-path disclosure, so code and docs disagree about confidentiality.
+- **Status of decision:** The edited ADR 0017 accepts this as intentional ("names are not confidential").
+  `ai/config-reference.md:95-97` now notes that the error lists configured names, but `README.md`, the
+  tool descriptions and `ai/threat-model.md` still present datasource names as only exposed through
+  `list_configured_rules`/`policy_read` and omit the pre-authorization error-path disclosure, so code
+  and docs still disagree about confidentiality.
 - **Process note:** `ai/README.md` and ADR 0001 say accepted ADRs are not edited; ADR 0017 was edited in
   place. If the decision changes, supersede it with a new ADR instead.
 - **Fix direction:** Confirm the security decision in the threat model (asset: datasource names;
@@ -194,3 +219,138 @@ broken), **Medium** (security/behavior risk or important test/doc gap), **Low** 
   `previousReplicas`/adjust the error text. Add tests for the chosen contract.
 - **Acceptance criteria:** ADR/method spec defines the disclosure and retry workflow; messages and tests
   match it.
+
+## BR-11 — `validateText` reports the value length instead of the configured limit
+
+- **Severity:** Low
+- **Status:** Open
+- **Area:** `internal/server/validate.go:18-25`
+- **Summary:** The overlong-text error uses `len(value)` as the limit argument:
+  `fmt.Errorf("%s exceeds the %d byte limit", field, len(value))`. A 300-byte provider value reports
+  "exceeds the 300 byte limit" instead of the actual `maxIdentifierBytes` (253).
+- **Impact:** Misleading client-facing validation errors; the message states the input length, not the
+  bound, and leaks the rejected input's length unnecessarily. Existing tests only check the substring
+  "byte limit".
+- **Fix direction:** Format `maxLen` instead of `len(value)` and add a test that asserts the configured
+  limit in the message.
+- **Acceptance criteria:** The error message names the configured maximum; a test covers an overlong
+  `provider`/`context`/`resource` argument and the exact reported limit.
+
+## BR-12 — `go.sum` is not tidy after the dependency update
+
+- **Severity:** Medium
+- **Status:** Open
+- **Area:** `go.sum` (dependency bump to `k8s.io/* v0.37.4` and `golang.org/x/*` updates)
+- **Summary:** `go mod tidy -diff` exits non-zero after the dependency updates. `go.sum` keeps stale
+  checksums for superseded versions (for example `k8s.io/api v0.37.3`, `golang.org/x/net v0.57.0` and
+  `v0.62.0`) and lacks checksums such as `golang.org/x/tools v0.52.0/go.mod`.
+- **Impact:** Dependency metadata is inconsistent with `go.mod`; strict or offline module verification
+  and any CI check that compares tidy output can fail, and the stale entries obscure the actual upgrade.
+- **Reproduction:** Run `go mod tidy -diff` in the repository root; it reports a non-empty `go.sum` diff.
+- **Fix direction:** Run `go mod tidy` and commit the resulting `go.sum` (and `go.mod` if it changes).
+- **Acceptance criteria:** `go mod tidy -diff` prints nothing and exits 0; `go test -count=1 ./...` and
+  `go build ./...` remain green.
+
+## BR-13 — Prometheus `warnings` and `infos` bypass content redaction
+
+- **Severity:** Medium
+- **Status:** Open
+- **Area:** `internal/server/prometheus.go:213-239`; `ai/adr/0017-prometheus-queries.md:146-150`
+- **Summary:** `runPrometheus` applies `engine.ApplyObject` only to `response.Data`. The envelope then
+  copies `response.Warnings` and `response.Infos` straight from the kube response; those strings were
+  only sanitized for control characters and length in `kube/prometheus.go`. ADR 0017 states that
+  `replace` applies to every string value in the decoded Prometheus JSON.
+- **Impact:** A configured redaction rule for `prometheus` (for example a token pattern) masks matching
+  values in `result` but not in warnings/infos returned by the upstream. Redaction is best-effort, but
+  this contradicts the documented contract and can leak configured text matches.
+- **Fix direction:** Run the matching rules' replacements over `Warnings` and `Infos` too (for example
+  via a string-list helper or by applying the engine to a small envelope object containing them), and
+  keep the existing caps.
+- **Acceptance criteria:** A test with a `replace` rule for `prometheus` and a warning/info containing
+  the matched text returns the marker in both lists.
+
+## BR-14 — `PrometheusError.Error()` mutates the receiver
+
+- **Severity:** Low
+- **Status:** Open
+- **Area:** `internal/kube/errors.go:104-113`
+- **Summary:** `PrometheusError.Error()` assigns `e.ErrorType = "unknown"` when the field is empty.
+  `error.Error()` is expected to be read-only; concurrent rendering/logging of the same error value can
+  race, and a second call observes mutated state.
+- **Impact:** Data race under concurrent logging/handling of a shared error and surprising side effects
+  for a value that implements `error`.
+- **Fix direction:** Use a local `errorType` variable initialized from `e.ErrorType`, defaulting to
+  `"unknown"` without writing to the receiver.
+- **Acceptance criteria:** `Error()` does not mutate `PrometheusError`; a test covers an empty
+  `ErrorType` and repeated calls (ideally under `-race` with concurrent calls).
+
+## BR-15 — No-op redaction paths are not warned despite the documented contract
+
+- **Severity:** Low
+- **Status:** Open
+- **Area:** `internal/redact/redact.go:152-176,534` (and `applyPath`), `internal/server/redaction.go`
+- **Summary:** `ai/method-specs/redaction.md:68`, `ai/adr/0015-content-redaction.md:65` and
+  `ai/testing.md:44` promise that a field path matching nothing is a no-op "logged once per rule".
+  `applyPath` returns only the rewritten node, `applyPath` callers in `ApplyObject` discard whether a
+  match happened, and the `redact` package has no logger; nothing is warned at runtime.
+- **Impact:** A typo'd path or schema change silently fails to redact with no server-side signal,
+  exactly the operational risk the docs claim is mitigated by a warning.
+- **Fix direction:** Have `applyPath` report whether it matched, track per-rule match state in
+  `ApplyObject` (or expose it via a result/callback), and log one warning per rule through the server
+  logger.
+- **Acceptance criteria:** A test configures a non-matching field path and asserts one warning is logged
+  per rule per request; matching paths do not warn.
+
+## BR-16 — Budget guarantees can be violated with very small configured limits
+
+- **Severity:** Low
+- **Status:** Open
+- **Area:** `internal/server/output.go:109-151`, `internal/server/logs.go:214-244`,
+  `internal/config/config.go:459-462`
+- **Summary:** Config validation only requires `max_object_bytes > 0` and `max_response_bytes > 0` (and
+  `max_log_bytes < max_response_bytes`). `shapeGet` and `fitObject` still return `objectMinimal` when
+  even that exceeds `max_object_bytes` or `max_response_bytes`; `truncateLog` can reduce content to
+  empty but the fixed envelope can still exceed a tiny `max_response_bytes`.
+- **Impact:** A valid configuration can produce responses larger than `max_response_bytes` or objects
+  larger than `max_object_bytes`, violating invariant 13 / ADR 0013 in exactly the same way as BR-07.
+- **Fix direction:** Validate a feasible minimum for the server limits (accounting for the envelope
+  overhead and worst-case identifier sizes) or fail closed with an error when the reduced response
+  still does not fit, before returning it. Add tests with very small limits.
+- **Acceptance criteria:** Either config load rejects infeasible limits or every tool guarantees the
+  serialized response/object respects its configured limit.
+
+## BR-17 — Prometheus JSON parser accepts trailing data and unknown status
+
+- **Severity:** Low
+- **Status:** Open
+- **Area:** `internal/kube/prometheus.go:309-330` (`parsePrometheusResponse`)
+- **Summary:** `json.Decoder.Decode(&doc)` reads only the first JSON value and ignores trailing bytes.
+  The status check treats every value other than `"error"` as success, including a missing or unknown
+  `status` field (for example `{}`).
+- **Impact:** A malformed or truncated/padded upstream response is accepted as a successful empty or
+  partial result instead of being mapped to `ErrPrometheusUpstream`, weakening the "only valid
+  Prometheus JSON" boundary.
+- **Fix direction:** Require `status == "success"` for the success path, reject an unknown status as
+  `ErrPrometheusUpstream`, and ensure a second `Decode` returns `io.EOF` (no trailing JSON data).
+- **Acceptance criteria:** Unit tests cover trailing garbage, a missing/unknown `status`, and a valid
+  success response; malformed payloads return `ErrPrometheusUpstream`.
+
+## BR-18 — Redaction depth cap applies even with no redaction rules
+
+- **Severity:** Medium
+- **Status:** Open
+- **Area:** `internal/redact/redact.go:152-160,345-390`, `internal/server/get.go:117-125`,
+  `internal/server/list.go`
+- **Summary:** `Engine.ApplyObject` calls `copyObject`/`deepCopy` before checking
+  `len(matched) == 0`. `deepCopy` enforces `MaxDepth` (64), so a provider without any `redactions`
+  (or with only non-matching rules) still rejects objects nested deeper than 64: `get` answers
+  "not found" and `list` drops the item and sets `truncated`.
+- **Impact:** Behavior contradicts ADR 0015's opt-in contract ("a provider without `redactions`
+  returns content as stored") and can hide legitimate deeply nested CRD objects or fail availability
+  in exactly the providers that opted out of redaction.
+- **Fix direction:** When no rules match (or the engine has no rules), return the object without the
+  bounded redaction copy/walk, or separate a plain deep copy from the depth-limited walk and enforce
+  the caps only when redaction is actually applied. Add a test with no redactions configured and a
+  deeply nested object.
+- **Acceptance criteria:** With no `redactions` configured, `get`/`list` return a >64-deep object as
+  stored; cap enforcement remains for matching redaction rules.
