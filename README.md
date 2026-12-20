@@ -296,5 +296,5 @@ under [`ai/adr/`](ai/adr/) in the same commit.
 
 ## License
 
-MIT License, Copyright © 2026 Henning Voß. See [LICENSE](LICENSE).
+MIT + NO CLAUDE License (MITNC-1.0), Copyright © 2026 Henning Voß. See [LICENSE](LICENSE).
 
